@@ -23,7 +23,7 @@ use thiserror::Error;
 use super::instr::{self, ADC, Add, Cond, Dec, Fetch, Inc, Instruction, Load, Mem, Op, SBC, Sub};
 use crate::{
     io::{IR, IRType},
-    memory::{self, AddressBus, DataBus, Memory},
+    memory::{self, Memory, MemoryBus},
     utils::bit,
 };
 
@@ -39,8 +39,7 @@ pub struct CPU {
     sp: u16,
     pc: u16,
 
-    addr_bus: AddressBus,
-    data_bus: DataBus,
+    mem_bus: MemoryBus,
 
     ir: Instruction,
     stop: bool,
@@ -323,8 +322,7 @@ impl CPU {
             l: Register::with_val(0x4D),
             sp: 0xFFFE,
             pc: 0x0100,
-            addr_bus: mem.address_bus(memory::Accessor::CPU),
-            data_bus: mem.data_bus(memory::Accessor::CPU),
+            mem_bus: mem.bus(),
             ir: Instruction::nop(),
             stop: false,
             halt: false,
@@ -468,9 +466,9 @@ impl CPU {
     fn prime_test(&mut self) {}
 
     fn fetch(&mut self) -> u8 {
-        self.addr_bus.assert(self.pc);
+        self.mem_bus.set_addr(self.pc);
         self.pc = self.pc.wrapping_add(1);
-        self.data_bus.read()
+        self.mem_bus.read()
     }
 
     fn fetch_word(&mut self) -> u16 {
@@ -614,8 +612,8 @@ impl CPU {
         let val = self.src_register(r).unwrap() as u8;
         let sp = self.sp.wrapping_sub(1);
         self.sp = sp;
-        self.addr_bus.assert(sp);
-        self.data_bus.assert(val);
+        self.mem_bus.set_addr(sp);
+        self.mem_bus.set_data(val);
     }
 
     fn handle_inc(&mut self, i: Inc) {
@@ -633,7 +631,7 @@ impl CPU {
     }
 
     fn handle_inc_mem(&mut self) {
-        let val = self.data_bus.read();
+        let val = self.mem_bus.read();
         let result = val.wrapping_add(1);
         if bit::check_hc(val, 1) {
             self.set_flag(Flag::H);
@@ -647,12 +645,12 @@ impl CPU {
         }
         self.reset_flag(Flag::N);
 
-        self.data_bus.assert(result);
-        self.data_bus.write();
+        self.mem_bus.set_data(result);
+        self.mem_bus.write_data();
     }
 
     fn handle_dec_mem(&mut self) {
-        let val = self.data_bus.read();
+        let val = self.mem_bus.read();
         let result = val.wrapping_sub(1);
         if bit::check_b(val, 1) {
             self.set_flag(Flag::H);
@@ -666,8 +664,8 @@ impl CPU {
         }
         self.set_flag(Flag::N);
 
-        self.data_bus.assert(result);
-        self.data_bus.write();
+        self.mem_bus.set_data(result);
+        self.mem_bus.write_data();
     }
 
     fn handle_inc_register(&mut self, r: instr::Register) {
@@ -922,32 +920,32 @@ impl CPU {
         match r {
             instr::Register::BC => {
                 let val = self.bc().val();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::DE => {
                 let val = self.de().val();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::HLI => {
                 let val = self.hl().val();
                 self.hl().inc();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::HLD => {
                 let val = self.hl().val();
                 self.hl().dec();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::HL => {
                 let val = self.hl().val();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::NN => {
                 let val = self.ir.n16();
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::SP => {
-                self.addr_bus.assert(self.sp);
+                self.mem_bus.set_addr(self.sp);
             }
             _ => todo!("assert register {:?}", r),
         }
@@ -957,11 +955,11 @@ impl CPU {
         match r {
             instr::Register::NN => {
                 let val = self.ir.n16().wrapping_add(1);
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             instr::Register::SP => {
                 let val = self.sp.wrapping_add(1);
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             _ => todo!("assert inc register {:?}", r),
         }
@@ -970,7 +968,7 @@ impl CPU {
     fn handle_assert_postinc(&mut self, r: instr::Register) {
         match r {
             instr::Register::SP => {
-                self.addr_bus.assert(self.sp);
+                self.mem_bus.set_addr(self.sp);
                 let val = self.sp.wrapping_add(1);
                 self.sp = val;
             }
@@ -983,7 +981,7 @@ impl CPU {
             instr::Register::SP => {
                 let val = self.sp.wrapping_sub(1);
                 self.sp = val;
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             _ => todo!("assert dec register {:?}", r),
         }
@@ -994,7 +992,7 @@ impl CPU {
             instr::Register::SP => {
                 let val = self.sp.wrapping_add(1);
                 self.sp = val;
-                self.addr_bus.assert(val);
+                self.mem_bus.set_addr(val);
             }
             _ => todo!("assert dec register {:?}", r),
         }
@@ -1031,20 +1029,20 @@ impl CPU {
             instr::Register::NnLo => self.ir.set_n16_lo(val as u8),
             instr::Register::NnHi => self.ir.set_n16_hi(val as u8),
             instr::Register::Memory => {
-                self.data_bus.assert(val as u8);
-                self.data_bus.write();
+                self.mem_bus.set_data(val as u8);
+                self.mem_bus.write_data();
             }
             instr::Register::FFC => {
                 let addr = 0xFF00 + (self.c.0 as u16);
-                self.addr_bus.assert(addr);
-                self.data_bus.assert(val as u8);
-                self.data_bus.write();
+                self.mem_bus.set_addr(addr);
+                self.mem_bus.set_data(val as u8);
+                self.mem_bus.write_data();
             }
             instr::Register::FFN => {
                 let addr = 0xFF00 + (self.ir.n8() as u16);
-                self.addr_bus.assert(addr);
-                self.data_bus.assert(val as u8);
-                self.data_bus.write();
+                self.mem_bus.set_addr(addr);
+                self.mem_bus.set_data(val as u8);
+                self.mem_bus.write_data();
             }
             _ => todo!("register {:?}", dst),
         }
@@ -1054,48 +1052,48 @@ impl CPU {
     fn load_memory(&mut self, src: instr::Register) {
         match src {
             instr::Register::A => {
-                self.data_bus.assert(self.a.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.a.0);
+                self.mem_bus.write_data();
             }
             instr::Register::F => {
-                self.data_bus.assert(self.f.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.f.0);
+                self.mem_bus.write_data();
             }
             instr::Register::B => {
-                self.data_bus.assert(self.b.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.b.0);
+                self.mem_bus.write_data();
             }
             instr::Register::C => {
-                self.data_bus.assert(self.c.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.c.0);
+                self.mem_bus.write_data();
             }
             instr::Register::D => {
-                self.data_bus.assert(self.d.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.d.0);
+                self.mem_bus.write_data();
             }
             instr::Register::E => {
-                self.data_bus.assert(self.e.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.e.0);
+                self.mem_bus.write_data();
             }
             instr::Register::H => {
-                self.data_bus.assert(self.h.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.h.0);
+                self.mem_bus.write_data();
             }
             instr::Register::L => {
-                self.data_bus.assert(self.l.0);
-                self.data_bus.write();
+                self.mem_bus.set_data(self.l.0);
+                self.mem_bus.write_data();
             }
             instr::Register::N => {
-                self.data_bus.assert(self.ir.n8());
-                self.data_bus.write();
+                self.mem_bus.set_data(self.ir.n8());
+                self.mem_bus.write_data();
             }
             instr::Register::NnLo => {
-                self.data_bus.assert(self.ir.n16_lo());
-                self.data_bus.write();
+                self.mem_bus.set_data(self.ir.n16_lo());
+                self.mem_bus.write_data();
             }
             instr::Register::NnHi => {
-                self.data_bus.assert(self.ir.n16_hi());
-                self.data_bus.write();
+                self.mem_bus.set_data(self.ir.n16_hi());
+                self.mem_bus.write_data();
             }
             _ => todo!("register {:?}", src),
         }
@@ -1105,13 +1103,13 @@ impl CPU {
         match src {
             instr::Register::SP => {
                 let val = (self.sp & 0xFF) as u8;
-                self.data_bus.assert(val);
-                self.data_bus.write();
+                self.mem_bus.set_data(val);
+                self.mem_bus.write_data();
             }
             instr::Register::PC => {
                 let val = (self.pc & 0xFF) as u8;
-                self.data_bus.assert(val);
-                self.data_bus.write();
+                self.mem_bus.set_data(val);
+                self.mem_bus.write_data();
             }
             _ => todo!("register {:?}", src),
         }
@@ -1121,13 +1119,13 @@ impl CPU {
         match src {
             instr::Register::SP => {
                 let val = (self.sp >> 8) as u8;
-                self.data_bus.assert(val);
-                self.data_bus.write();
+                self.mem_bus.set_data(val);
+                self.mem_bus.write_data();
             }
             instr::Register::PC => {
                 let val = (self.pc >> 8) as u8;
-                self.data_bus.assert(val);
-                self.data_bus.write();
+                self.mem_bus.set_data(val);
+                self.mem_bus.write_data();
             }
             _ => todo!("register {:?}", src),
         }
@@ -1157,16 +1155,16 @@ impl CPU {
                 self.hl().inc();
                 return Ok(val);
             }
-            instr::Register::Memory => Ok(self.data_bus.read() as u16),
+            instr::Register::Memory => Ok(self.mem_bus.read() as u16),
             instr::Register::FFC => {
                 let addr = 0xFF00 + (self.c.0 as u16);
-                self.addr_bus.assert(addr);
-                return Ok(self.data_bus.read() as u16);
+                self.mem_bus.set_addr(addr);
+                return Ok(self.mem_bus.read() as u16);
             }
             instr::Register::FFN => {
                 let addr = 0xFF00 + (self.ir.n8() as u16);
-                self.addr_bus.assert(addr);
-                return Ok(self.data_bus.read() as u16);
+                self.mem_bus.set_addr(addr);
+                return Ok(self.mem_bus.read() as u16);
             }
             instr::Register::SPI => {
                 let a = self.sp;
@@ -1911,14 +1909,14 @@ mod test {
                 if let Some(addr) = mc.addr {
                     println!("\t----");
                     println!("\texpected addr: 0x{:x}", addr);
-                    println!("\tactual addr: 0x{:x}", cpu.addr_bus.current());
-                    assert_eq!(addr, cpu.addr_bus.current());
+                    println!("\tactual addr: 0x{:x}", cpu.mem_bus.addr());
+                    assert_eq!(addr, cpu.mem_bus.addr());
                 }
                 if let Some(d) = mc.data {
                     println!("\t----");
                     println!("\texpected data: {:?}", d);
-                    println!("\tactual data: {:?}", cpu.data_bus.read());
-                    assert_eq!(d, cpu.data_bus.read());
+                    println!("\tactual data: {:?}", cpu.mem_bus.read());
+                    assert_eq!(d, cpu.mem_bus.read());
                 }
             }
             cmp_mem_state(&mut mem, &test.r#final.ram);

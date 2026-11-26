@@ -90,18 +90,8 @@ impl Memory {
         }
     }
 
-    pub fn data_bus(&self, a: Accessor) -> DataBus {
-        DataBus {
-            accessor: a,
-            mem: self.clone(),
-        }
-    }
-
-    pub fn address_bus(&self, a: Accessor) -> AddressBus {
-        AddressBus {
-            accessor: a,
-            mem: self.clone(),
-        }
+    pub fn bus(&self) -> MemoryBus {
+        MemoryBus { mem: self.clone() }
     }
 
     pub fn init(&mut self) {
@@ -370,96 +360,44 @@ impl Memory {
             .expect("error acquiring mutex lock for hram bank")
     }
 
-    //pub fn interrupt_enable<'i>(&'i mut self) -> InterruptRegister<'i> {
-    //    InterruptRegister(&mut self.read(IE_REGISTER as u16))
-    //}
-
-    //pub fn interrupt_flags<'i>(&'i mut self) -> InterruptRegister<'i> {
-    //    InterruptRegister(&mut self.read(IF_REGISTER as u16))
-    //}
-
-    //pub fn inc_div(&mut self) {
-    //    let mut div = self.div();
-    //    *div = div.wrapping_add(1);
-    //}
-
-    //pub fn reset_div(&mut self) {
-    //    *(self.div()) = 0;
-    //}
-
-    //pub fn timer_control<'t>(&'t mut self) -> TimerControl<'t> {
-    //    TimerControl(&mut self.m[TIMER_CONTROL])
-    //}
-
-    //pub fn inc_timer(&mut self) {
-    //    let val = self.m[TIMER_COUNTER];
-    //    match val.checked_add(1) {
-    //        Some(v) => self.m[TIMER_COUNTER] = v,
-    //        None => {
-    //            self.m[TIMER_COUNTER] = self.tma();
-    //            self.interrupt_flags().timer_set();
-    //        }
-    //    }
-    //}
-
     pub fn load_rom(&mut self, rom: &[u8]) {
         for i in 0..ROM_BANK_0_LEN {
             self.write(i as u16, rom[i]);
         }
     }
-
-    //pub fn tma(&self) -> u8 {
-    //    self.m[TIMER_MODULO]
-    //}
-
-    //pub fn lcdc(&self) -> u8 {
-    //    self.m[LCDC]
-    //}
-
-    //pub fn bg_pal(&self) -> u8 {
-    //    self.m[BGP]
-    //}
-
-    //pub fn obj_pal_0(&self) -> u8 {
-    //    self.m[OBP0]
-    //}
-
-    //pub fn obj_pal_1(&self) -> u8 {
-    //    self.m[OBP1]
-    //}
 }
 
-pub struct DataBus {
-    accessor: Accessor,
+pub struct MemoryBus {
     mem: Memory,
 }
 
-impl DataBus {
+impl MemoryBus {
+    pub fn new(mem: Memory) -> Self {
+        Self { mem }
+    }
+
+    pub fn addr(&mut self) -> u16 {
+        *self.mem.addr()
+    }
+
+    pub fn set_addr(&mut self, addr: u16) {
+        self.mem.assert_addr(addr);
+    }
+
     pub fn read(&self) -> u8 {
         self.mem.read_current()
     }
 
-    pub fn assert(&mut self, data: u8) {
-        self.mem.assert_data(data);
+    pub fn data(&mut self) -> u8 {
+        *self.mem.data()
     }
 
-    pub fn write(&mut self) {
+    pub fn set_data(&mut self, val: u8) {
+        self.mem.assert_data(val);
+    }
+
+    pub fn write_data(&mut self) {
         self.mem.write_current();
-    }
-}
-
-pub struct AddressBus {
-    accessor: Accessor,
-    mem: Memory,
-}
-
-impl AddressBus {
-    pub fn assert(&mut self, addr: u16) {
-        self.mem.assert_addr(addr);
-    }
-
-    pub fn current(&self) -> u16 {
-        *self.mem.addr()
     }
 }
 
@@ -534,89 +472,4 @@ mod test {
         mem.write(addr, byte);
         assert_eq!(mem.read(addr), byte);
     }
-
-    //#[test]
-    //fn write_word() {
-    //    let mut mem = Memory::new();
-    //    let word = 0xFFEE;
-    //    let low = 0xEE;
-    //    let high = 0xFF;
-    //    mem.write_word(0, word);
-    //    assert_eq!(mem.read(0x00), low);
-    //    assert_eq!(mem.read(0x01), high);
-    //}
-
-    //#[test]
-    //fn read_word() {
-    //    let mut mem = Memory::new();
-    //    let word = 0xFFEE;
-    //    mem.write_word(0, word);
-    //    assert_eq!(mem.read_word(0x00), word);
-    //}
-
-    //#[test]
-    //fn inc() {
-    //    let mut mem = Memory::new();
-    //    let addr = 0xFFEE;
-    //    let byte = 0xDE;
-    //    mem.m[addr as usize] = byte;
-    //    mem.inc(addr);
-    //    assert_eq!(mem.read(addr), byte + 1);
-    //}
-
-    //#[test]
-    //fn dec() {
-    //    let mut mem = Memory::new();
-    //    let addr = 0xFFEE;
-    //    let byte = 0xDE;
-    //    mem.m[addr as usize] = byte;
-    //    mem.dec(addr);
-    //    assert_eq!(mem.read(addr), byte - 1);
-    //}
-
-    //#[test]
-    //fn mem_io() {
-    //    let mut mem = Memory::new();
-    //    let io = mem.io();
-    //    let len = IO_END - IO_START;
-    //    assert_eq!(io.len(), len);
-    //}
-
-    //#[test]
-    //fn timer_control() {
-    //    let mut mem = Memory::new();
-    //    mem.init();
-    //    let mut cpy = mem.m[TIMER_CONTROL];
-    //    let mut tc = TimerControl(&mut cpy);
-    //    let mut mc = mem.timer_control();
-    //    assert_eq!(tc.clk(), mc.clk());
-
-    //    tc.enable();
-    //    mc.enable();
-    //    assert_eq!(tc.is_enabled(), mc.is_enabled());
-
-    //    tc.disable();
-    //    mc.disable();
-    //    assert_eq!(tc.is_enabled(), mc.is_enabled());
-
-    //    tc.clk_select(ClockSelect::Fast);
-    //    mc.clk_select(ClockSelect::Fast);
-    //    assert_eq!(tc.clk(), mc.clk());
-
-    //    mc.clk_select(ClockSelect::Hyper);
-    //    assert_ne!(tc.clk(), mc.clk());
-    //}
-
-    //#[test]
-    //fn timer_inc() {
-    //    let mut mem = Memory::new();
-    //    mem.init();
-    //    assert!(!mem.interrupt_flags().timer());
-    //    mem.inc_timer();
-    //    assert!(!mem.interrupt_flags().timer());
-    //    mem.m[TIMER_COUNTER] = 255;
-    //    mem.inc_timer();
-    //    assert!(mem.interrupt_flags().timer());
-    //    assert_eq!(mem.m[TIMER_COUNTER], mem.tma());
-    //}
 }
